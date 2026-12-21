@@ -183,24 +183,23 @@ async function omdb(imdbId) {
   opending.set(imdbId, pr);
   return pr;
 }
-function scoresHTML(s, tmdbVote) {
-  const chip = (cls, l, v, cap) => `<div class="score${v ? '' : ' na'}"><span class="lg ${cls}">${l}</span><b>${esc(v || '—')}</b><i>${cap}</i></div>`;
-  let h = '';
-  if (S.keys.omdb) {
-    h += chip('rt', 'RT', s?.rt, 'Critics<br>positive');
-    h += chip('im', 'IMDb', s?.imdb, 'Audience<br>/10');
-    h += chip('mc', 'MC', s?.mc, 'Metascore<br>/100');
-  } else {
-    h += chip('tm', 'TM', tmdbVote ? tmdbVote.toFixed(1) : null, 'TMDB<br>/10');
-  }
-  return h;
+// Rotten Tomatoes only. s: undefined = still loading, null/no rt = no RT score on record
+const TOMATO = '<svg class="rti" viewBox="0 0 32 32"><circle cx="16" cy="18" r="11" fill="#FA320A"/><path d="M16 8c-2-3-5-3-7-2 2 1 3 2 4 4-3-1-5 0-6 2 3 0 6 0 9-1 2 1 5 2 8 1-1-2-3-3-6-2 1-2 3-3 5-3-2-1-5 0-7 1Z" fill="#00912D"/></svg>';
+const SPLAT = '<svg class="rti" viewBox="0 0 32 32"><path d="M16 4c1.5 3 3 4 6 3-1 3 0 4.5 3 6-3 1-3.5 2.5-2 5.5-3-.5-4.5.5-5 3.5-2-2.5-3.5-2.5-5.5 0-.5-3-2-4-5-3.5 1.5-3 1-4.5-2-5.5 3-1.5 4-3 3-6 3 1 4.5 0 5.5-3Z" fill="#0AC855"/><circle cx="9" cy="25" r="2" fill="#0AC855"/><circle cx="24" cy="26" r="1.6" fill="#0AC855"/></svg>';
+function scoresHTML(s) {
+  if (!S.keys.omdb) return `<button class="score rt na" data-omdb>${TOMATO}<span><b>Add key</b><i>Add an OMDb key in Settings to see Rotten Tomatoes scores</i></span></button>`;
+  if (s === undefined) return `<div class="score rt na">${TOMATO}<span><b>…</b><i>Tomatometer</i></span></div>`;
+  const pct = parseInt(s?.rt, 10);
+  if (!(pct >= 0)) return `<div class="score rt na">${TOMATO}<span><b>No score</b><i>No Rotten Tomatoes score yet</i></span></div>`;
+  const fresh = pct >= 60;
+  return `<div class="score rt ${fresh ? 'fresh' : 'rotten'}" title="Tomatometer: ${pct}% of critics gave a positive review">${fresh ? TOMATO : SPLAT}<span><b>${pct}%</b><i>${fresh ? 'Fresh' : 'Rotten'} · Tomatometer</i></span></div>`;
 }
 async function fillScores(el, d, vote) {
   if (!el) return;
-  el.innerHTML = scoresHTML(null, vote);
+  el.innerHTML = scoresHTML(undefined);
   const id = d?.imdb_id || d?.external_ids?.imdb_id;
   const s = await omdb(id);
-  if (el.isConnected) el.innerHTML = scoresHTML(s, vote);
+  if (el.isConnected) el.innerHTML = scoresHTML(s || null);
 }
 
 /* ---------- taste profile + recommendation engine ----------
@@ -405,6 +404,7 @@ function pcHTML(it, sub) {
   return `<button class="pc" data-k="${esc(it.key)}">${badge}${posterImg(it)}<span>${esc(it.title)}</span><small>${sub !== undefined ? esc(sub) : `${yrHTML(it)} · ${it.type === 'tv' ? 'TV' : 'Film'}`}</small></button>`;
 }
 const skelRail = n => `<div class="rail">${Array.from({ length: n }, () => '<div class="pc"><div class="ph skel"></div></div>').join('')}</div>`;
+document.addEventListener('click', e => { if (e.target.closest('[data-omdb]')) openSettings(); });
 document.addEventListener('click', e => {
   const pc = e.target.closest('.pc[data-k], .open[data-k]');
   if (pc && store.has(pc.dataset.k)) openDetails(store.get(pc.dataset.k));
@@ -785,14 +785,14 @@ function openSettings() {
   const n = Object.keys(S.ratings).length;
   m.innerHTML = `<div class="box card" role="dialog" aria-modal="true" aria-label="Settings"><h2>Settings</h2><p class="sub">${n} rated · ${Object.keys(S.watch).length} on watchlist · saved on this phone only</p>
     <label class="f" for="sk1">TMDB API key or read access token</label><input class="inp" id="sk1" type="password" autocomplete="off" value="${esc(S.keys.tmdb)}">
-    <label class="f" for="sk2">OMDb API key (for Rotten Tomatoes, IMDb, Metacritic)</label><input class="inp" id="sk2" type="password" autocomplete="off" value="${esc(S.keys.omdb)}">
+    <label class="f" for="sk2">OMDb API key (for Rotten Tomatoes scores)</label><input class="inp" id="sk2" type="password" autocomplete="off" value="${esc(S.keys.omdb)}">
     <p class="note" id="skn"></p>
     <label class="f" for="sreg">Your country (for where to watch)</label><select class="inp" id="sreg">${[...new Set([S.region, ...REGIONS])].map(r => `<option${r === S.region ? ' selected' : ''}>${r}</option>`).join('')}</select>
     <label class="f">Show me</label><div class="chips" id="skind">${[['both', 'Movies & TV'], ['movie', 'Movies only'], ['tv', 'TV only']].map(([k, l]) => `<button class="chip${S.kinds === k ? ' on' : ''}" data-k="${k}">${l}</button>`).join('')}</div>
     <div class="stack"><button class="btn" id="ssave">Save</button><button class="btn ghost" id="squiz">Retake taste quiz</button>
     <button class="btn ghost" id="sexp">Export backup</button><label class="btn ghost" for="simp">Import backup</label><input id="simp" type="file" accept="application/json,.json" hidden>
     <button class="btn ghost" id="sreset">Reset everything</button><button class="btn ghost" id="sclose">Close</button></div>
-    <p class="attr">Match My Movie uses the TMDB API but is not endorsed or certified by TMDB. Scores from OMDb. Streaming data by JustWatch.<br>Rotten Tomatoes % = share of critics who gave a positive review, not an average grade.</p></div>`;
+    <p class="attr">Match My Movie uses the TMDB API but is not endorsed or certified by TMDB. Rotten Tomatoes scores via OMDb. Streaming data by JustWatch.<br>Tomatometer = % of critics who gave a positive review (60%+ is Fresh), not an average grade.</p></div>`;
   m.hidden = false;
   let kinds = S.kinds;
   const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
@@ -851,7 +851,7 @@ function obKeys() {
       <label class="f" for="k1" style="margin-top:0">1 · TMDB key <span class="ok">required</span></label>
       <input class="inp" id="k1" type="password" autocomplete="off" placeholder="API key or read access token" value="${esc(S.keys.tmdb)}">
       <p class="note">Free at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> after you sign up.</p>
-      <label class="f" for="k2">2 · OMDb key <span class="muted">optional, adds Rotten Tomatoes, IMDb &amp; Metacritic</span></label>
+      <label class="f" for="k2">2 · OMDb key <span class="muted">optional, adds Rotten Tomatoes scores</span></label>
       <input class="inp" id="k2" type="password" autocomplete="off" placeholder="8-character key" value="${esc(S.keys.omdb)}">
       <p class="note">Free at <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com/apikey.aspx</a>; check your email to activate it.</p>
       <p class="note" id="kn"></p></div>

@@ -244,3 +244,15 @@ hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 .orig{color:var(--mute);font-size:13px;margin-top:4px}.orig:empty{display:none}
 .when{color:var(--ink);font-size:13.5px;font-weight:500;margin-top:6px}
 .sheet .tv .nt{right:auto;left:14px}
+
+/* Rotten Tomatoes badge */
+.score.rt{gap:9px;padding:6px 12px 6px 8px;text-align:left}
+.score.rt .rti{width:28px;height:28px;flex:none}
+.score.rt span{display:flex;flex-direction:column}
+.score.rt b{font:600 24px/1 var(--disp);padding-top:3px}
+.score.rt i{max-width:none;font-size:11px}
+.score.rt.fresh{border-color:#FA320A55}.score.rt.fresh b{color:#fff}
+.score.rt.rotten{border-color:#0AC85540}
+.score.rt.na b{font-size:19px;color:var(--mute)}.score.rt.na .rti{filter:grayscale(1);opacity:.6}.score.rt.na{opacity:1}
+button.score.rt{color:inherit;font:inherit}
+.sc .score.rt .rti{width:24px;height:24px}.sc .score.rt b{font-size:21px}
