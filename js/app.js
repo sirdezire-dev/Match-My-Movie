@@ -243,7 +243,8 @@ const SERVICES = [
   { key: 'hulu', name: 'Hulu', ids: [15] },
   { key: 'hbo', name: 'HBO Max', ids: [1899, 384] },
   { key: 'apple', name: 'Apple TV', ids: [350] },
-  { key: 'peacock', name: 'Peacock', ids: [386, 387] }];
+  { key: 'peacock', name: 'Peacock', ids: [386, 387] },
+  { key: 'disney', name: 'Disney+', ids: [337] }];
 const ALL_SVC = SERVICES.flatMap(x => x.ids).join('|');
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const daysFrom = n => { const d = today(); d.setDate(d.getDate() + n); return ymd(d); };
@@ -296,7 +297,7 @@ async function buildPool() {
   hated.forEach(s => jobs.push(recsFor(s).then(l => add(l, s.r === 1 ? -1.5 : -0.75, null))));
   jobs.push(trending(1).then(l => add(l, 0.25)), trending(2).then(l => add(l, 0.2)));
   for (const gk of topGenres(prof, 3)) for (const t of ['movie', 'tv']) if (kindOK({ type: t })) jobs.push(discover(t, gk).then(l => add(l, 0.3)));
-  // titles streaming on your five services (US): popular overall and in your top genres
+  // titles streaming on your services (US): popular overall and in your top genres
   const mine = new Set();
   const addMine = l => { l.forEach(it => mine.add(it.key)); add(l, 0.2); };
   for (const t of ['movie', 'tv']) if (kindOK({ type: t })) {
