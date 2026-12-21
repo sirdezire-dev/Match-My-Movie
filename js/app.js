@@ -1,4 +1,4 @@
-/* REEL — movie & TV finder. Plain JS, no build step.
+/* Match My Movie — movie & TV finder. Plain JS, no build step.
    Data: TMDB (titles, trailers, recommendations, where to watch) + OMDb (Rotten Tomatoes, IMDb, Metacritic).
    Everything you rate or save lives in this phone's localStorage. */
 {
@@ -549,7 +549,7 @@ async function viewHome(soft) {
       <div class="meta">${yrHTML(hero.item)}<span>${hero.item.type === 'tv' ? 'TV series' : 'Film'}</span>${hero.item.genres.slice(0, 3).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
       <div class="scores" id="hsc"></div><p class="ov">${esc(hero.item.overview)}</p>
       <div class="row" id="hact"></div></div></section>
-    ${a2 ? `<div class="a2hs card"><p>Install REEL: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p><button class="x" id="a2x" aria-label="Dismiss">${ICON.x}</button></div>` : ''}
+    ${a2 ? `<div class="a2hs card"><p>Install Match My Movie: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p><button class="x" id="a2x" aria-label="Dismiss">${ICON.x}</button></div>` : ''}
     ${rows.map(([t, s, l]) => `<div class="section-h"><h2>${esc(t)}</h2><span>${esc(s)}</span></div><div class="rail">${l.map(p => pcHTML(p.item)).join('')}</div>`).join('')}
     ${trl.length ? `<div class="section-h"><h2>Trending this week</h2></div><div class="rail">${trl.slice(0, 15).map(i => pcHTML(i)).join('')}</div>` : ''}
     <p class="attr">Titles, trailers and recommendations from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
@@ -792,7 +792,7 @@ function openSettings() {
     <div class="stack"><button class="btn" id="ssave">Save</button><button class="btn ghost" id="squiz">Retake taste quiz</button>
     <button class="btn ghost" id="sexp">Export backup</button><label class="btn ghost" for="simp">Import backup</label><input id="simp" type="file" accept="application/json,.json" hidden>
     <button class="btn ghost" id="sreset">Reset everything</button><button class="btn ghost" id="sclose">Close</button></div>
-    <p class="attr">REEL uses the TMDB API but is not endorsed or certified by TMDB. Scores from OMDb. Streaming data by JustWatch.<br>Rotten Tomatoes % = share of critics who gave a positive review, not an average grade.</p></div>`;
+    <p class="attr">Match My Movie uses the TMDB API but is not endorsed or certified by TMDB. Scores from OMDb. Streaming data by JustWatch.<br>Rotten Tomatoes % = share of critics who gave a positive review, not an average grade.</p></div>`;
   m.hidden = false;
   let kinds = S.kinds;
   const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
@@ -810,18 +810,18 @@ function openSettings() {
   };
   $('#squiz').onclick = () => { close(); S.onboarded = false; obStep = 1; save(); route(); };
   $('#sexp').onclick = () => {
-    const blob = new Blob([JSON.stringify({ app: 'reel', ...S, keys: undefined }, null, 1)], { type: 'application/json' });
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `reel-backup-${new Date().toLocaleDateString('en-CA')}.json` });
+    const blob = new Blob([JSON.stringify({ app: 'matchmymovie', ...S, keys: undefined }, null, 1)], { type: 'application/json' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `match-my-movie-backup-${new Date().toLocaleDateString('en-CA')}.json` });
     document.body.appendChild(a); a.click(); a.remove();
   };
   $('#simp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const j = JSON.parse(await f.text());
-      if (j.app !== 'reel') throw 0;
+      if (j.app !== 'matchmymovie' && j.app !== 'reel') throw 0;
       S = { ...S, ratings: j.ratings || {}, watch: j.watch || {}, passed: j.passed || {}, likedGenres: j.likedGenres || [], onboarded: true };
       save(true); deck.reset(); close(); route(); toast('Backup imported');
-    } catch (x) { toast('That file isn’t a REEL backup'); }
+    } catch (x) { toast('That file isn’t a Match My Movie backup'); }
   };
   $('#sreset').onclick = async () => {
     close();
@@ -845,8 +845,8 @@ function onboarding() {
   [obKeys, obGenres, obQuiz][obStep]();
 }
 function obKeys() {
-  $('#view').innerHTML = `<div class="ob"><div class="mark"><span>RE</span><i></i><b>EL</b></div>${steps(0)}
-    <h1>Find your next watch</h1><p>REEL needs two free keys to pull in titles, trailers and review scores. You only do this once, and they stay on this phone.</p>
+  $('#view').innerHTML = `<div class="ob"><div class="mark"><span>MATCH</span><i></i><b>MY MOVIE</b></div>${steps(0)}
+    <h1>Find your next watch</h1><p>Match My Movie needs two free keys to pull in titles, trailers and review scores. You only do this once, and they stay on this phone.</p>
     <div class="card" style="padding:16px;margin-top:10px">
       <label class="f" for="k1" style="margin-top:0">1 · TMDB key <span class="ok">required</span></label>
       <input class="inp" id="k1" type="password" autocomplete="off" placeholder="API key or read access token" value="${esc(S.keys.tmdb)}">
@@ -867,7 +867,7 @@ function obKeys() {
 }
 function obGenres() {
   const sel = new Set(S.likedGenres);
-  $('#view').innerHTML = `<div class="ob"><div class="mark"><span>RE</span><i></i><b>EL</b></div>${steps(1)}
+  $('#view').innerHTML = `<div class="ob"><div class="mark"><span>MATCH</span><i></i><b>MY MOVIE</b></div>${steps(1)}
     <h1>What do you love?</h1><p>Pick at least three genres. Your ratings will take over from here.</p>
     <div class="chips" id="gch">${GENRES.map(g => `<button class="chip${sel.has(g[0]) ? ' on' : ''}" data-g="${g[0]}" aria-pressed="${sel.has(g[0])}">${g[1]}</button>`).join('')}</div>
     <label class="f">Show me</label><div class="chips" id="okind">${[['both', 'Movies & TV'], ['movie', 'Movies only'], ['tv', 'TV only']].map(([k, l]) => `<button class="chip${S.kinds === k ? ' on' : ''}" data-k="${k}">${l}</button>`).join('')}</div>
@@ -884,7 +884,7 @@ function obGenres() {
 }
 async function obQuiz() {
   const v = $('#view');
-  v.innerHTML = `<div class="ob"><div class="mark"><span>RE</span><i></i><b>EL</b></div>${steps(2)}<h1>Rate what you’ve seen</h1><p class="muted">Finding well-known titles in your genres…</p></div>`;
+  v.innerHTML = `<div class="ob"><div class="mark"><span>MATCH</span><i></i><b>MY MOVIE</b></div>${steps(2)}<h1>Rate what you’ve seen</h1><p class="muted">Finding well-known titles in your genres…</p></div>`;
   const lists = [];
   for (const g of S.likedGenres) for (const t of ['movie', 'tv']) if (kindOK({ type: t })) lists.push(discover(t, g, { sort_by: 'vote_count.desc', 'vote_count.gte': 1000 }));
   const got = (await Promise.all(lists));
@@ -895,7 +895,7 @@ async function obQuiz() {
   const draw = () => {
     const it = items[idx];
     if (!it || rated >= 10) return finish();
-    v.innerHTML = `<div class="ob"><div class="mark"><span>RE</span><i></i><b>EL</b></div>${steps(2)}
+    v.innerHTML = `<div class="ob"><div class="mark"><span>MATCH</span><i></i><b>MY MOVIE</b></div>${steps(2)}
       <h1>Rate what you’ve seen</h1><p class="muted">${rated} of 10 rated · skip anything you haven’t watched</p>
       <div class="qz card">${posterImg(it, '220px')}<h2 class="${titleCls(it.title)}">${esc(it.title)}</h2><div class="muted small">${yrHTML(it)} · ${it.type === 'tv' ? 'TV series' : 'Film'}</div>
       <div class="rates">${RATES.map(x => `<button class="rate" data-r="${x.r}"><span class="dot r${x.r}">${x.r}</span>${x.label}</button>`).join('')}</div>

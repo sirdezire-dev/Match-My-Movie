@@ -1,4 +1,4 @@
-/* REEL — Dezire theme: black steel, blood-red accent, Teko + Inter */
+/* Match My Movie — Dezire theme: black steel, blood-red accent, Teko + Inter */
 :root{
   --bg:#0B0B0C; --glow:#2A0A0E; --c1:#17171A; --c2:#121214; --edge:#232327;
   --well:#18181C; --line:#25252A; --ink:#EDEDED; --mute:#A3A0A3; --red:#E3111F; --link:#D10F1E;
@@ -23,8 +23,8 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 /* top bar */
 #top{position:fixed;inset:0 0 auto;z-index:20;height:calc(var(--toph) + var(--st));padding:var(--st) 16px 0;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#0B0B0Cf2,#0B0B0Cd9);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 #top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,transparent,var(--red) 30%,var(--red) 70%,transparent);box-shadow:0 0 12px 1px #E3111F88}
-.mark{display:flex;align-items:center;font:700 34px/1 var(--disp);letter-spacing:.04em;color:var(--ink);padding-top:4px}
-.mark i{width:4px;height:26px;background:var(--red);transform:skewX(-18deg);margin:0 5px 4px}
+.mark{display:flex;align-items:center;white-space:nowrap;font:700 32px/1 var(--disp);letter-spacing:.03em;color:var(--ink);padding-top:4px}
+.mark i{width:4px;height:.75em;background:var(--red);transform:skewX(-18deg);margin:0 5px 4px}
 .mark b{color:var(--red);font-weight:700}
 .icon{width:44px;height:44px;display:grid;place-items:center;color:var(--mute);border-radius:12px}
 .icon:active{color:var(--ink)}
@@ -203,8 +203,8 @@ hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 
 /* onboarding */
 .ob{padding:0 20px}
-.ob .mark{font-size:52px;margin:10px 0 6px}
-.ob .mark i{height:40px;width:6px}
+.ob .mark{font-size:clamp(34px,11vw,50px);margin:10px 0 6px}
+.ob .mark i{height:.75em;width:5px}
 .ob h1{font-size:48px;margin:18px 0 6px}
 .ob p{color:#cfcdd0;margin:0 0 12px}
 .steps{display:flex;gap:6px;margin:8px 0 18px}

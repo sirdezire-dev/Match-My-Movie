@@ -1,6 +1,6 @@
 {
-  "name": "REEL — find your next watch",
-  "short_name": "REEL",
+  "name": "Match My Movie",
+  "short_name": "Match My Movie",
   "start_url": "./#home",
   "scope": "./",
   "display": "standalone",

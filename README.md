@@ -1,4 +1,4 @@
-# REEL
+# Match My Movie
 
 An iPhone web app (PWA) for finding movies and TV shows to watch.
 
