@@ -100,7 +100,7 @@ body.ob #view{padding-top:calc(var(--st) + 20px);padding-bottom:calc(var(--sb) +
 .rail::-webkit-scrollbar{display:none}
 .pc{flex:0 0 31%;max-width:150px;scroll-snap-align:start;text-align:left;color:var(--ink);position:relative}
 .pc img,.pc .ph{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;background:var(--well);border:1px solid var(--edge)}
-.pc span{display:block;font-size:12.5px;font-weight:600;margin-top:6px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc>span{font-size:12.5px;font-weight:600;margin-top:6px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;min-height:2.5em}
 .pc small{display:block;font-size:11.5px;color:var(--mute)}
 .pc .badge{position:absolute;top:6px;left:6px;font:600 14px/1 var(--disp);padding:4px 7px 1px;background:var(--red);color:#fff;clip-path:var(--slant)}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 10px;padding:0 16px}
@@ -227,3 +227,20 @@ hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (min-width:600px){.pc{flex-basis:23%}}
+
+/* posters missing or failed to load: styled card with title + year */
+.ph.np{display:flex;flex-direction:column;justify-content:flex-end;gap:4px;padding:10px;background:linear-gradient(160deg,#2A0A0E,#121214 60%);border:1px solid var(--edge);border-radius:10px;aspect-ratio:2/3;width:100%;position:relative;overflow:hidden;text-align:left}
+.ph.np::before{content:"";position:absolute;top:12%;right:18%;width:6px;height:40%;background:var(--red);transform:skewX(-18deg);opacity:.85}
+.ph.np b{font:600 18px/1 var(--disp);color:var(--ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.ph.np small{font-size:11px;color:var(--mute)}
+.li .ph.np,.sc .body .ph.np,.rmini .ph.np{width:62px;padding:5px}.li .ph.np b,.sc .body .ph.np b,.rmini .ph.np b{font-size:12px}
+.sc .body .ph.np{width:86px;flex:none}.rmini .ph.np{width:54px}
+.qz .ph.np{width:min(58%,220px);margin-bottom:12px}.qz .ph.np b{font-size:28px}
+.pc img,.li img,.sc .body img,.qz img{background:var(--well)}
+/* long titles shrink instead of being cut */
+.hero h1,.sheet h1,.sc h2,.qz h2{overflow-wrap:anywhere}
+.hero h1.l,.sheet h1.l{font-size:38px}.hero h1.xl,.sheet h1.xl{font-size:31px}.hero h1{max-width:none}
+.sc h2.l{font-size:28px}.sc h2.xl{font-size:23px}.qz h2.l{font-size:28px}.qz h2.xl{font-size:24px}
+.orig{color:var(--mute);font-size:13px;margin-top:4px}.orig:empty{display:none}
+.when{color:var(--ink);font-size:13.5px;font-weight:500;margin-top:6px}
+.sheet .tv .nt{right:auto;left:14px}

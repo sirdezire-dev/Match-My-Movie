@@ -78,12 +78,71 @@ function norm(r, hint) {
   if (!r) return null;
   const type = r.media_type === 'movie' || r.media_type === 'tv' ? r.media_type : hint;
   if (type !== 'movie' && type !== 'tv') return null;
-  return { key: type + ':' + r.id, type, id: r.id, title: r.title || r.name || '', year: (r.release_date || r.first_air_date || '').slice(0, 4),
+  const date = (type === 'movie' ? r.release_date : r.first_air_date) || '';
+  const it = { key: type + ':' + r.id, type, id: r.id, title: r.title || r.name || r.original_title || r.original_name || '', year: date.slice(0, 4), date,
+    otitle: r.original_title || r.original_name || '', lang: r.original_language || '',
     poster: r.poster_path || null, backdrop: r.backdrop_path || null, overview: r.overview || '',
     genres: gkeys(r.genre_ids || (r.genres || []).map(g => g.id)), vote: r.vote_average || 0, votes: r.vote_count || 0 };
+  if (type === 'tv' && r.status) applyRun(it, r);
+  return it;
 }
-const normList = (res, hint) => (res?.results || []).map(r => norm(r, hint)).filter(i => i && i.poster);
-const mini = it => ({ key: it.key, type: it.type, id: it.id, title: it.title, year: it.year, poster: it.poster, backdrop: it.backdrop, genres: it.genres, vote: it.vote });
+// picks only ever use titles with a real poster; search keeps the rest (shown on a styled card)
+const normList = (res, hint, keepNoPoster) => (res?.results || []).map(r => norm(r, hint)).filter(i => i && i.title && (keepNoPoster || i.poster));
+const mini = it => ({ key: it.key, type: it.type, id: it.id, title: it.title, year: it.year, date: it.date, end: it.end, on: it.on, otitle: it.otitle,
+  poster: it.poster, backdrop: it.backdrop, genres: it.genres, vote: it.vote });
+
+/* ---------- dates & years (always parsed as local dates, never UTC) ---------- */
+const parseDay = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+const fmtDay = s => parseDay(s)?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) || '';
+// TV run info: first year, last year, still running?
+const RUN = 'reel.run';
+let runCache = {};
+try { runCache = JSON.parse(localStorage.getItem(RUN)) || {}; } catch (e) {}
+function applyRun(it, d) {
+  it.end = (d.last_air_date || '').slice(0, 4) || null;
+  it.on = !['Ended', 'Canceled'].includes(d.status);
+  runCache[it.id] = { end: it.end, on: it.on, t: Date.now() };
+  try { localStorage.setItem(RUN, JSON.stringify(runCache)); } catch (e) {}
+}
+function yearLabel(it) {
+  const day = parseDay(it.date);
+  if (day && day > today()) return 'Coming ' + it.date.slice(0, 4);
+  if (!it.year) return it.type === 'tv' ? 'Not yet aired' : 'Release TBA';
+  if (it.type !== 'tv') return it.year;
+  const run = it.end !== undefined ? it : runCache[it.id];
+  if (!run || run.t && Date.now() - run.t > 3 * 864e5 && run.on) return it.year; // unknown or stale: first year only, filled in lazily
+  if (run.on) return it.year + '–';
+  return !run.end || run.end === it.year ? it.year : `${it.year}–${run.end}`;
+}
+// year text that upgrades itself to a TV run (2019–2023 / 2019–) when it scrolls into view
+const yrHTML = it => `<span${it.type === 'tv' ? ` data-yr="${it.id}"` : ''}>${esc(yearLabel(it))}</span>`;
+const yrIO = 'IntersectionObserver' in window ? new IntersectionObserver(ents => ents.forEach(async e => {
+  if (!e.isIntersecting) return;
+  const el = e.target; yrIO.unobserve(el);
+  const id = +el.dataset.yr, c = runCache[id];
+  if (c && !(c.on && Date.now() - c.t > 3 * 864e5)) return paintYears(id);
+  try { const d = await tmdb('/tv/' + id); applyRun({ id }, d); paintYears(id, d.first_air_date); } catch (x) {}
+}), { rootMargin: '200px' }) : null;
+function paintYears(id, first) {
+  $$(`[data-yr="${id}"]`).forEach(el => {
+    const it = store.get('tv:' + id) || { type: 'tv', id, year: (first || '').slice(0, 4), date: first };
+    el.textContent = yearLabel({ ...it, end: undefined });
+  });
+}
+new MutationObserver(() => { if (yrIO) $$('[data-yr]:not([data-ob])').forEach(el => { el.dataset.ob = 1; yrIO.observe(el); }); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+
+/* ---------- posters: sharp on retina, graceful when missing or broken ---------- */
+const posterImg = (it, sizes = '(min-width:600px) 130px, 31vw') => it.poster
+  ? `<img loading="lazy" decoding="async" src="${img(it.poster, 'w342')}" srcset="${img(it.poster, 'w185')} 185w, ${img(it.poster, 'w342')} 342w, ${img(it.poster, 'w500')} 500w" sizes="${sizes}" alt="Poster for ${esc(it.title)}" data-t="${esc(it.title)}" data-y="${esc(yearLabel(it))}">`
+  : phHTML(it.title, yearLabel(it));
+const phHTML = (t, y) => `<div class="ph np"><b>${esc(t)}</b><small>${esc(y || '')}</small></div>`;
+document.addEventListener('error', e => {
+  const im = e.target;
+  if (im.tagName === 'IMG' && im.dataset.t !== undefined) im.outerHTML = phHTML(im.dataset.t, im.dataset.y);
+}, true);
+const titleCls = t => t.length > 38 ? ' xl' : t.length > 22 ? ' l' : '';
 const kindOK = it => S.kinds === 'both' || S.kinds === it.type;
 
 function details(it) {
@@ -307,7 +366,7 @@ function rateSheet(it) {
     const m = $('#modal');
     const cur = S.ratings[it.key]?.r;
     m.innerHTML = `<div class="box card" role="dialog" aria-modal="true" aria-label="Rate ${esc(it.title)}">
-      <div class="rmini">${it.poster ? `<img src="${img(it.poster, 'w154')}" alt="">` : ''}<div><h2>How was it?</h2><div class="sub">${esc(it.title)}${it.year ? ' · ' + esc(it.year) : ''}</div></div></div>
+      <div class="rmini">${posterImg(it, '54px')}<div><h2>How was it?</h2><div class="sub">${esc(it.title)} · ${esc(yearLabel(it))}</div></div></div>
       <div class="rates">${RATES.map(x => `<button class="rate${cur === x.r ? ' on' : ''}" data-r="${x.r}"><span class="dot r${x.r}">${x.r}</span>${x.label}</button>`).join('')}</div>
       <p class="note">Your rating trains your recommendations: Great and Decent bring more like it, Bad and Awful push similar titles away.</p>
       <div class="stack"><button class="btn ghost" data-r="0">Cancel</button></div></div>`;
@@ -343,7 +402,7 @@ function pcHTML(it, sub) {
   remember(it);
   const r = S.ratings[it.key]?.r, w = S.watch[it.key];
   const badge = r ? `<span class="badge">${rateLabel(r)}</span>` : w ? '<span class="badge">Saved</span>' : '';
-  return `<button class="pc" data-k="${esc(it.key)}">${badge}${it.poster ? `<img loading="lazy" src="${img(it.poster)}" alt="">` : '<div class="ph"></div>'}<span>${esc(it.title)}</span><small>${esc(sub ?? [it.year, it.type === 'tv' ? 'TV' : 'Film'].filter(Boolean).join(' · '))}</small></button>`;
+  return `<button class="pc" data-k="${esc(it.key)}">${badge}${posterImg(it)}<span>${esc(it.title)}</span><small>${sub !== undefined ? esc(sub) : `${yrHTML(it)} · ${it.type === 'tv' ? 'TV' : 'Film'}`}</small></button>`;
 }
 const skelRail = n => `<div class="rail">${Array.from({ length: n }, () => '<div class="pc"><div class="ph skel"></div></div>').join('')}</div>`;
 document.addEventListener('click', e => {
@@ -362,7 +421,7 @@ async function openDetails(it) {
   sh.scrollTop = 0;
   document.body.style.overflow = 'hidden';
   sh.innerHTML = `<button class="close" aria-label="Close">${ICON.x}</button><div class="in">${tvHTML(it)}
-    <div class="head"><h1>${esc(it.title)}</h1><div class="meta"><span>${esc(it.year)}</span><span>${it.type === 'tv' ? 'TV series' : 'Film'}</span></div>
+    <div class="head"><h1 class="${titleCls(it.title)}">${esc(it.title)}</h1><div class="orig"></div><div class="meta">${yrHTML(it)}<span>${it.type === 'tv' ? 'TV series' : 'Film'}</span></div>
     <div class="scores" id="dsc"></div><div class="row" id="dact"></div><div id="dyou"></div><p class="ov">${esc(it.overview)}</p></div>
     <div id="dmore"><h3>Where to watch</h3><div class="blk muted small">Loading…</div></div></div>`;
   $('.close', sh).onclick = closeDetails;
@@ -378,7 +437,22 @@ async function openDetails(it) {
   const cert = it.type === 'movie'
     ? (d.release_dates?.results || []).find(x => x.iso_3166_1 === S.region || x.iso_3166_1 === 'US')?.release_dates?.find(x => x.certification)?.certification
     : (d.content_ratings?.results || []).find(x => x.iso_3166_1 === S.region || x.iso_3166_1 === 'US')?.rating;
-  $('.meta', sh).innerHTML = [it.year, it.type === 'tv' ? 'TV series' : 'Film', rt, cert, ...(d.genres || []).slice(0, 3).map(g => g.name)].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('');
+  if (it.type === 'tv') applyRun(it, d);
+  if (it.otitle && it.otitle !== it.title) $('.orig', sh).textContent = 'Original title: ' + it.otitle;
+  $('h1', sh).textContent = it.title;
+  // exact date: your country's release if TMDB has it (theatrical, then digital), else the primary date
+  const rel = it.type === 'movie' ? ((d.release_dates?.results || []).find(x => x.iso_3166_1 === S.region)?.release_dates || [])
+    .filter(x => [3, 2, 4].includes(x.type)).sort((a, b) => a.release_date.localeCompare(b.release_date))[0]?.release_date?.slice(0, 10) : null;
+  const relDay = rel || it.date;
+  const future = parseDay(relDay) > today();
+  const when = it.type === 'movie'
+    ? (relDay ? `${future ? 'Releases' : 'Released'} ${fmtDay(relDay)}${rel ? ' in ' + S.region : ''}${rel && it.year && rel.slice(0, 4) !== it.year ? ` (first released ${fmtDay(it.date)})` : ''}` : 'Release date TBA')
+    : [it.date ? `${parseDay(it.date) > today() ? 'Premieres' : 'First aired'} ${fmtDay(it.date)}` : 'Not yet aired',
+       d.status === 'Ended' || d.status === 'Canceled' ? `${d.status === 'Canceled' ? 'Cancelled' : 'Ended'} ${(d.last_air_date || '').slice(0, 4)}` : d.status === 'Returning Series' ? 'Still running' : d.status,
+       d.number_of_episodes && `${d.number_of_episodes} episodes`].filter(Boolean).join(' · ');
+  $('.meta', sh).innerHTML = [esc(yearLabel(it)), it.type === 'tv' ? 'TV series' : 'Film', rt, cert, ...(d.genres || []).slice(0, 3).map(g => g.name)]
+    .filter(Boolean).map((x, i) => `<span>${i ? esc(x) : x}</span>`).join('');
+  $('.orig', sh).insertAdjacentHTML('afterend', `<div class="when">${esc(when)}</div>`);
   $('.ov', sh).textContent = d.overview || it.overview;
   fillScores($('#dsc', sh), d, d.vote_average);
   const pv = d['watch/providers']?.results?.[S.region];
@@ -471,8 +545,8 @@ async function viewHome(soft) {
   remember(hero.item);
   const a2 = isIOS() && !standalone() && !S.a2hs;
   v.innerHTML = `<section class="hero">${tvHTML(hero.item, 'Top pick')}<div class="info">
-      ${whyText(hero) ? `<div class="why">${esc(whyText(hero))}</div>` : ''}<h1>${esc(hero.item.title)}</h1>
-      <div class="meta"><span>${esc(hero.item.year)}</span><span>${hero.item.type === 'tv' ? 'TV series' : 'Film'}</span>${hero.item.genres.slice(0, 3).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
+      ${whyText(hero) ? `<div class="why">${esc(whyText(hero))}</div>` : ''}<h1 class="${titleCls(hero.item.title)}">${esc(hero.item.title)}</h1>
+      <div class="meta">${yrHTML(hero.item)}<span>${hero.item.type === 'tv' ? 'TV series' : 'Film'}</span>${hero.item.genres.slice(0, 3).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
       <div class="scores" id="hsc"></div><p class="ov">${esc(hero.item.overview)}</p>
       <div class="row" id="hact"></div></div></section>
     ${a2 ? `<div class="a2hs card"><p>Install REEL: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p><button class="x" id="a2x" aria-label="Dismiss">${ICON.x}</button></div>` : ''}
@@ -538,8 +612,8 @@ const deck = (() => {
   function cardHTML(p, i) {
     const it = p.item;
     return `<div class="sc card" data-i="${i}">${tvHTML(it)}<span class="stamp yes">WATCHLIST</span><span class="stamp no">NOPE</span><span class="stamp seen">SEEN IT</span>
-      <div class="body"><img src="${img(it.poster, 'w185')}" alt=""><div><h2>${esc(it.title)}</h2>
-      <div class="meta"><span>${esc(it.year)}</span><span>${it.type === 'tv' ? 'TV' : 'Film'}</span>${it.genres.slice(0, 2).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
+      <div class="body">${posterImg(it, '86px')}<div><h2 class="${titleCls(it.title)}">${esc(it.title)}</h2>
+      <div class="meta">${yrHTML(it)}<span>${it.type === 'tv' ? 'TV' : 'Film'}</span>${it.genres.slice(0, 2).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
       ${whyText(p) ? `<div class="why">${esc(whyText(p))}</div>` : ''}<div class="scores"></div><p>${esc(it.overview)}</p></div></div></div>`;
   }
   async function draw() {
@@ -663,7 +737,7 @@ const search = (() => {
       const pages = await Promise.all([1, 2].map(page => tmdb(path, { query: term, include_adult: false, page })));
       if (t !== tk) return;
       const seen = new Set();
-      results = pages.flatMap(r => normList(r, kind === 'all' ? undefined : kind)).filter(i => !seen.has(i.key) && seen.add(i.key));
+      results = pages.flatMap(r => normList(r, kind === 'all' ? undefined : kind, true)).filter(i => !seen.has(i.key) && seen.add(i.key));
       draw(results.length ? `${results.length} result${results.length > 1 ? 's' : ''}` : '');
     } catch (e) { if (t === tk) res.innerHTML = `<p class="pad muted">Search failed. Check your connection and TMDB key.</p>`; }
   }
@@ -685,8 +759,8 @@ function viewWatch() {
   let done = Object.values(S.ratings).sort((a, b) => b.t - a.t);
   const total = done.length;
   if (wFilter) done = done.filter(x => x.r === wFilter);
-  const row = (x, side) => { remember(x); return `<div class="li card"><button class="open tx" data-k="${esc(x.key)}">${x.poster ? `<img loading="lazy" src="${img(x.poster, 'w154')}" alt="">` : '<div class="ph"></div>'}
-      <span style="white-space:normal"><h3>${esc(x.title)}</h3><span class="muted">${esc([x.year, x.type === 'tv' ? 'TV' : 'Film', ...x.genres.slice(0, 2).map(gName)].filter(Boolean).join(' · '))}</span></span></button><div class="side">${side}</div></div>`; };
+  const row = (x, side) => { remember(x); return `<div class="li card"><button class="open tx" data-k="${esc(x.key)}">${posterImg(x, '62px')}
+      <span style="white-space:normal"><h3>${esc(x.title)}</h3><span class="muted">${yrHTML(x)} · ${esc([x.type === 'tv' ? 'TV' : 'Film', ...x.genres.slice(0, 2).map(gName)].join(' · '))}</span></span></button><div class="side">${side}</div></div>`; };
   v.innerHTML = `<div class="seg"><button data-t="to" class="${wTab === 'to' ? 'on' : ''}">To watch · ${to.length}</button><button data-t="done" class="${wTab === 'done' ? 'on' : ''}">Watched · ${total}</button></div>
     ${wTab === 'to'
       ? (to.length ? `<div class="list">${to.map(x => row(x, `<button class="btn sm" data-seen="${esc(x.key)}">${ICON.eye} Seen</button><button class="x" data-rm="${esc(x.key)}" aria-label="Remove ${esc(x.title)}">${ICON.x}</button>`)).join('')}</div>`
@@ -823,7 +897,7 @@ async function obQuiz() {
     if (!it || rated >= 10) return finish();
     v.innerHTML = `<div class="ob"><div class="mark"><span>RE</span><i></i><b>EL</b></div>${steps(2)}
       <h1>Rate what you’ve seen</h1><p class="muted">${rated} of 10 rated · skip anything you haven’t watched</p>
-      <div class="qz card"><img src="${img(it.poster)}" alt=""><h2>${esc(it.title)}</h2><div class="muted small">${esc(it.year)} · ${it.type === 'tv' ? 'TV series' : 'Film'}</div>
+      <div class="qz card">${posterImg(it, '220px')}<h2 class="${titleCls(it.title)}">${esc(it.title)}</h2><div class="muted small">${yrHTML(it)} · ${it.type === 'tv' ? 'TV series' : 'Film'}</div>
       <div class="rates">${RATES.map(x => `<button class="rate" data-r="${x.r}"><span class="dot r${x.r}">${x.r}</span>${x.label}</button>`).join('')}</div>
       <button class="skip" data-r="0">Haven’t seen it</button></div>
       <div class="foot"><button class="btn ghost sm" id="qback">Back</button><button class="btn ${rated >= 3 ? '' : 'ghost'} sm" id="qdone">${rated >= 3 ? 'Done' : 'Skip quiz'}</button></div></div>`;
