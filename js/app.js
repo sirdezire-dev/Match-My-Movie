@@ -257,17 +257,26 @@ async function newOnService(svc) {
   const q = svcQuery(svc.ids.join('|'));
   const pages = n => [1, 2].slice(0, n);
   const [fresh, airing] = await Promise.all([
-    Promise.all(pages(2).map(page => tmdb('/discover/tv', { ...q, 'first_air_date.gte': daysFrom(-365), 'first_air_date.lte': daysFrom(0), sort_by: 'popularity.desc', page }))),
+    Promise.all([
+      ...pages(2).map(page => tmdb('/discover/tv', { ...q, 'first_air_date.gte': daysFrom(-NEW_DAYS), 'first_air_date.lte': daysFrom(0), sort_by: 'popularity.desc', page })),
+      tmdb('/discover/tv', { ...q, 'first_air_date.gte': daysFrom(-365), 'first_air_date.lte': daysFrom(-NEW_DAYS - 1), sort_by: 'popularity.desc' })]),
     Promise.all(pages(2).map(page => tmdb('/discover/tv', { ...q, 'air_date.gte': daysFrom(-21), 'air_date.lte': daysFrom(7), sort_by: 'popularity.desc', page })))
   ].map(pr => pr.then(rs => rs.flatMap(r => normList(r, 'tv'))).catch(() => [])));
   const prof = profile(), out = new Map();
-  fresh.forEach((it, i) => out.has(it.key) || out.set(it.key, { item: it, tag: 'New', rank: i }));
+  fresh.forEach((it, i) => out.has(it.key) || out.set(it.key, { item: it, tag: isNew(it) ? 'New' : '', rank: i }));
   airing.forEach((it, i) => out.has(it.key) || out.set(it.key, { item: it, tag: 'New season', rank: i + 4 }));
   return [...out.values()].filter(x => !S.ratings[x.item.key] && !S.passed[x.item.key])
-    // popularity order from TMDB, nudged towards your taste
-    .map(x => ({ ...x, score: -x.rank * 0.15 + 1.6 * affinity(x.item, prof) }))
+    // newest in your genres first: freshness, then taste, then TMDB popularity order
+    .map(x => ({ ...x, score: -x.rank * 0.05 + 1.6 * affinity(x.item, prof) + (x.tag ? 2.5 * (x.tag === 'New' ? freshness(x.item) : 0.8) : 0) }))
     .sort((a, b) => b.score - a.score).slice(0, 20);
 }
+
+/* ---------- freshness: 'new' = released in the last 3 months ---------- */
+const NEW_DAYS = 90;
+const ageDays = it => { const d = parseDay(it.date); return d ? Math.round((today() - d) / 864e5) : Infinity; };
+const isNew = it => { const a = ageDays(it); return a >= 0 && a <= NEW_DAYS; };
+// 1.0 for this week's releases, sliding to 0.5 at 3 months; 0 for anything older or unreleased
+const freshness = it => isNew(it) ? 1 - 0.5 * ageDays(it) / NEW_DAYS : 0;
 
 let poolCache = { rev: -1, pr: null };
 function getPool() {
@@ -304,12 +313,38 @@ async function buildPool() {
     jobs.push(tmdb(`/discover/${t}`, { ...svcQuery(ALL_SVC), sort_by: 'popularity.desc', 'vote_count.gte': 50 }).then(r => addMine(normList(r, t))).catch(() => {}));
     for (const gk of topGenres(prof, 2)) jobs.push(discover(t, gk, svcQuery(ALL_SVC)).then(addMine));
   }
+  // NEW RELEASES in your genres: films and series from the last 3 months, plus shows with a season airing now
+  const newSeason = new Set();
+  const win = { movie: { 'primary_release_date.gte': daysFrom(-NEW_DAYS), 'primary_release_date.lte': daysFrom(0) },
+    tv: { 'first_air_date.gte': daysFrom(-NEW_DAYS), 'first_air_date.lte': daysFrom(0) } };
+  const newGenres = topGenres(prof, 4);
+  for (const t of ['movie', 'tv']) if (kindOK({ type: t })) {
+    for (const gk of newGenres) {
+      jobs.push(discover(t, gk, { ...win[t], 'vote_count.gte': 0 }).then(l => add(l, 0.4)));
+      jobs.push(discover(t, gk, { ...win[t], 'vote_count.gte': 0, ...svcQuery(ALL_SVC) }).then(addMine));
+      if (t === 'tv') jobs.push(discover('tv', gk, { 'air_date.gte': daysFrom(-21), 'air_date.lte': daysFrom(7), 'vote_count.gte': 20 })
+        .then(l => { l.forEach(it => newSeason.add(it.key)); add(l, 0.3); }));
+    }
+    jobs.push(tmdb(`/discover/${t}`, { ...win[t], ...svcQuery(ALL_SVC), sort_by: 'popularity.desc' }).then(r => addMine(normList(r, t))).catch(() => {}));
+  }
   await Promise.allSettled(jobs);
-  const out = [...pool.values()].filter(p => p.seed > -0.3);
+  // only titles you can watch now: unreleased films/series stay out of picks and Surprise Me
+  const out = [...pool.values()].filter(p => p.seed > -0.3 && ageDays(p.item) >= 0);
   out.forEach(p => {
     const it = p.item;
     p.mine = mine.has(it.key);
-    p.score = p.seed + 1.6 * affinity(it, prof) + 0.35 * (it.vote - 6.5) + 0.08 * Math.log10(it.votes + 1) + (p.mine ? 0.6 : 0);
+    const aff = affinity(it, prof);
+    // strongly favour new: a fresh title in a genre you like outranks almost any older pick.
+    // New releases outside your genres get little lift; new seasons count only if they fit your genres.
+    const fresh = freshness(it) || (newSeason.has(it.key) && aff > 0 ? 0.8 : 0);
+    const fit = aff > 0.15 ? 1 : aff > 0 ? 0.6 : aff > -0.2 ? 0.15 : 0;
+    p.tag = freshness(it) ? 'New' : fresh ? 'New season' : '';
+    // brand-new titles have few votes yet, so their vote average counts less
+    const q = it.votes < 50 ? 0.1 * (it.vote - 6.5) : 0.35 * (it.vote - 6.5);
+    // a title recommended by several of your favourites adds up, but with diminishing returns
+    const seed = p.seed > 0 ? 1.4 * Math.log2(1 + p.seed) : p.seed;
+    p.score = seed + 1.6 * aff + q + 0.08 * Math.log10(it.votes + 1) + (p.mine ? 0.6 : 0) + 5 * fresh * fit;
+    if (!fit) p.tag = '';
   });
   return out.sort((a, b) => b.score - a.score);
 }
@@ -570,7 +605,7 @@ async function viewHome(soft) {
   if (!pool.length) { v.innerHTML = errorHTML(); return; }
   const hero = pool[0];
   const rows = [];
-  rows.push(['Top picks for you', 'Ranked by your ratings', pool.slice(1, 21)]);
+  rows.push(['Top picks for you', 'Newest in your genres first', pool.slice(1, 21)]);
   const loved = Object.values(S.ratings).filter(x => x.r >= 4).sort((a, b) => b.r - a.r || b.t - a.t).slice(0, 2);
   for (const s of loved) {
     const list = pool.filter(p => p.because?.key === s.key && p !== hero).slice(0, 15);
@@ -586,13 +621,13 @@ async function viewHome(soft) {
   const trl = tr.filter(kindOK).filter(i => !S.ratings[i.key]);
   remember(hero.item);
   const a2 = isIOS() && !standalone() && !S.a2hs;
-  v.innerHTML = `<section class="hero">${tvHTML(hero.item, 'Top pick')}<div class="info">
+  v.innerHTML = `<section class="hero">${tvHTML(hero.item, hero.tag ? `${hero.tag} · Top pick` : 'Top pick')}<div class="info">
       ${whyText(hero) ? `<div class="why">${esc(whyText(hero))}</div>` : ''}<h1 class="${titleCls(hero.item.title)}">${esc(hero.item.title)}</h1>
       <div class="meta">${yrHTML(hero.item)}<span>${hero.item.type === 'tv' ? 'TV series' : 'Film'}</span>${hero.item.genres.slice(0, 3).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
       <div class="scores" id="hsc"></div><p class="ov">${esc(hero.item.overview)}</p>
       <div class="row" id="hact"></div></div></section>
     ${a2 ? `<div class="a2hs card"><p>Install Match My Movie: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p><button class="x" id="a2x" aria-label="Dismiss">${ICON.x}</button></div>` : ''}
-    ${rows.map(([t, s, l], i) => `<div class="section-h"><h2>${esc(t)}</h2><span>${esc(s)}</span></div><div class="rail">${l.map(p => pcHTML(p.item)).join('')}</div>${i === 0 && kindOK({ type: 'tv' }) ? svcShell() : ''}`).join('')}
+    ${rows.map(([t, s, l], i) => `<div class="section-h"><h2>${esc(t)}</h2><span>${esc(s)}</span></div><div class="rail">${l.map(p => pcHTML(p.item, undefined, p.tag)).join('')}</div>${i === 0 && kindOK({ type: 'tv' }) ? svcShell() : ''}`).join('')}
     ${trl.length ? `<div class="section-h"><h2>Trending this week</h2></div><div class="rail">${trl.slice(0, 15).map(i => pcHTML(i)).join('')}</div>` : ''}
     <p class="attr">Titles, trailers and recommendations from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   fillServices(tk);
@@ -617,7 +652,7 @@ async function viewHome(soft) {
   } catch (e) {}
 }
 function svcShell() {
-  return `<div id="svc">${SERVICES.map(x => `<section data-svc="${x.key}"><div class="section-h svc-h"><h2><span class="svl"></span>New on ${esc(x.name)}</h2><span>Newest shows first</span></div>${skelRail(4)}</section>`).join('')}</div>`;
+  return `<div id="svc">${SERVICES.map(x => `<section data-svc="${x.key}"><div class="section-h svc-h"><h2><span class="svl"></span>New on ${esc(x.name)}</h2><span>New in the last 3 months</span></div>${skelRail(4)}</section>`).join('')}</div>`;
 }
 async function fillServices(tk) {
   if (!$('#svc')) return;
@@ -627,9 +662,9 @@ async function fillServices(tk) {
     const sec = $(`[data-svc="${x.key}"]`);
     if (tk !== homeToken || !sec) return;
     if (!list.length) { sec.remove(); return; }
-    const nNew = list.filter(i => i.tag === 'New').length;
+    const nNew = list.filter(i => i.tag === 'New').length, nSeason = list.filter(i => i.tag === 'New season').length;
     $('.rail', sec).outerHTML = `<div class="rail">${list.map(i => pcHTML(i.item, undefined, i.tag)).join('')}</div>`;
-    $('.section-h > span', sec).textContent = [nNew && `${nNew} new series`, list.length - nNew && `${list.length - nNew} new season${list.length - nNew > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+    $('.section-h > span', sec).textContent = [nNew && `${nNew} new series`, nSeason && `${nSeason} new season${nSeason > 1 ? 's' : ''}`].filter(Boolean).join(' · ') || 'Recent shows';
     const L = await logos, lp = x.ids.map(id => L[id]).find(Boolean);
     if (lp && sec.isConnected) $('.svl', sec).innerHTML = `<img src="${img(lp, 'w92')}" alt="">`;
   }));
@@ -672,7 +707,7 @@ const deck = (() => {
   }
   function cardHTML(p, i) {
     const it = p.item;
-    return `<div class="sc card" data-i="${i}">${tvHTML(it)}<span class="stamp yes">WATCHLIST</span><span class="stamp no">NOPE</span><span class="stamp seen">SEEN IT</span>
+    return `<div class="sc card" data-i="${i}">${tvHTML(it, p.tag)}<span class="stamp yes">WATCHLIST</span><span class="stamp no">NOPE</span><span class="stamp seen">SEEN IT</span>
       <div class="body">${posterImg(it, '86px')}<div><h2 class="${titleCls(it.title)}">${esc(it.title)}</h2>
       <div class="meta">${yrHTML(it)}<span>${it.type === 'tv' ? 'TV' : 'Film'}</span>${it.genres.slice(0, 2).map(g => `<span>${esc(gName(g))}</span>`).join('')}</div>
       ${whyText(p) ? `<div class="why">${esc(whyText(p))}</div>` : ''}<div class="scores"></div><p>${esc(it.overview)}</p></div></div></div>`;
