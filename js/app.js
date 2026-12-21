@@ -235,6 +235,39 @@ function discover(type, gk, extra = {}) {
 }
 const trending = (page = 1) => tmdb('/trending/all/week', { page }).then(r => normList(r)).catch(() => []);
 
+/* ---------- your streaming services (US catalogue) ----------
+   TMDB provider ids; services that were renamed keep both ids (HBO Max ↔ Max, Peacock tiers, Netflix with ads). */
+const SVC_REGION = 'US';
+const SERVICES = [
+  { key: 'netflix', name: 'Netflix', ids: [8, 1796] },
+  { key: 'hulu', name: 'Hulu', ids: [15] },
+  { key: 'hbo', name: 'HBO Max', ids: [1899, 384] },
+  { key: 'apple', name: 'Apple TV', ids: [350] },
+  { key: 'peacock', name: 'Peacock', ids: [386, 387] }];
+const ALL_SVC = SERVICES.flatMap(x => x.ids).join('|');
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysFrom = n => { const d = today(); d.setDate(d.getDate() + n); return ymd(d); };
+const svcQuery = ids => ({ watch_region: SVC_REGION, with_watch_providers: ids, with_watch_monetization_types: 'flatrate|free|ads' });
+function svcLogos() { // provider id -> logo path, from TMDB's own provider list
+  return tmdb('/watch/providers/tv', { watch_region: SVC_REGION }).then(r => Object.fromEntries((r.results || []).map(p => [p.provider_id, p.logo_path]))).catch(() => ({}));
+}
+// newest shows on one service: premiered in the last 12 months, plus shows with a new season airing right now
+async function newOnService(svc) {
+  const q = svcQuery(svc.ids.join('|'));
+  const pages = n => [1, 2].slice(0, n);
+  const [fresh, airing] = await Promise.all([
+    Promise.all(pages(2).map(page => tmdb('/discover/tv', { ...q, 'first_air_date.gte': daysFrom(-365), 'first_air_date.lte': daysFrom(0), sort_by: 'popularity.desc', page }))),
+    Promise.all(pages(2).map(page => tmdb('/discover/tv', { ...q, 'air_date.gte': daysFrom(-21), 'air_date.lte': daysFrom(7), sort_by: 'popularity.desc', page })))
+  ].map(pr => pr.then(rs => rs.flatMap(r => normList(r, 'tv'))).catch(() => [])));
+  const prof = profile(), out = new Map();
+  fresh.forEach((it, i) => out.has(it.key) || out.set(it.key, { item: it, tag: 'New', rank: i }));
+  airing.forEach((it, i) => out.has(it.key) || out.set(it.key, { item: it, tag: 'New season', rank: i + 4 }));
+  return [...out.values()].filter(x => !S.ratings[x.item.key] && !S.passed[x.item.key])
+    // popularity order from TMDB, nudged towards your taste
+    .map(x => ({ ...x, score: -x.rank * 0.15 + 1.6 * affinity(x.item, prof) }))
+    .sort((a, b) => b.score - a.score).slice(0, 20);
+}
+
 let poolCache = { rev: -1, pr: null };
 function getPool() {
   if (poolCache.rev === rev && poolCache.pr) return poolCache.pr;
@@ -263,11 +296,19 @@ async function buildPool() {
   hated.forEach(s => jobs.push(recsFor(s).then(l => add(l, s.r === 1 ? -1.5 : -0.75, null))));
   jobs.push(trending(1).then(l => add(l, 0.25)), trending(2).then(l => add(l, 0.2)));
   for (const gk of topGenres(prof, 3)) for (const t of ['movie', 'tv']) if (kindOK({ type: t })) jobs.push(discover(t, gk).then(l => add(l, 0.3)));
+  // titles streaming on your five services (US): popular overall and in your top genres
+  const mine = new Set();
+  const addMine = l => { l.forEach(it => mine.add(it.key)); add(l, 0.2); };
+  for (const t of ['movie', 'tv']) if (kindOK({ type: t })) {
+    jobs.push(tmdb(`/discover/${t}`, { ...svcQuery(ALL_SVC), sort_by: 'popularity.desc', 'vote_count.gte': 50 }).then(r => addMine(normList(r, t))).catch(() => {}));
+    for (const gk of topGenres(prof, 2)) jobs.push(discover(t, gk, svcQuery(ALL_SVC)).then(addMine));
+  }
   await Promise.allSettled(jobs);
   const out = [...pool.values()].filter(p => p.seed > -0.3);
   out.forEach(p => {
     const it = p.item;
-    p.score = p.seed + 1.6 * affinity(it, prof) + 0.35 * (it.vote - 6.5) + 0.08 * Math.log10(it.votes + 1);
+    p.mine = mine.has(it.key);
+    p.score = p.seed + 1.6 * affinity(it, prof) + 0.35 * (it.vote - 6.5) + 0.08 * Math.log10(it.votes + 1) + (p.mine ? 0.6 : 0);
   });
   return out.sort((a, b) => b.score - a.score);
 }
@@ -397,10 +438,10 @@ function ask(title, text, okLabel = 'OK', cancel = 'Cancel') {
 /* ---------- poster card ---------- */
 const store = new Map(); // key -> item, so clicks can find full objects
 function remember(it) { store.set(it.key, it); return it; }
-function pcHTML(it, sub) {
+function pcHTML(it, sub, tag) {
   remember(it);
   const r = S.ratings[it.key]?.r, w = S.watch[it.key];
-  const badge = r ? `<span class="badge">${rateLabel(r)}</span>` : w ? '<span class="badge">Saved</span>' : '';
+  const badge = r ? `<span class="badge">${rateLabel(r)}</span>` : w ? '<span class="badge">Saved</span>' : tag ? `<span class="badge new">${esc(tag)}</span>` : '';
   return `<button class="pc" data-k="${esc(it.key)}">${badge}${posterImg(it)}<span>${esc(it.title)}</span><small>${sub !== undefined ? esc(sub) : `${yrHTML(it)} · ${it.type === 'tv' ? 'TV' : 'Film'}`}</small></button>`;
 }
 const skelRail = n => `<div class="rail">${Array.from({ length: n }, () => '<div class="pc"><div class="ph skel"></div></div>').join('')}</div>`;
@@ -550,9 +591,10 @@ async function viewHome(soft) {
       <div class="scores" id="hsc"></div><p class="ov">${esc(hero.item.overview)}</p>
       <div class="row" id="hact"></div></div></section>
     ${a2 ? `<div class="a2hs card"><p>Install Match My Movie: tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</p><button class="x" id="a2x" aria-label="Dismiss">${ICON.x}</button></div>` : ''}
-    ${rows.map(([t, s, l]) => `<div class="section-h"><h2>${esc(t)}</h2><span>${esc(s)}</span></div><div class="rail">${l.map(p => pcHTML(p.item)).join('')}</div>`).join('')}
+    ${rows.map(([t, s, l], i) => `<div class="section-h"><h2>${esc(t)}</h2><span>${esc(s)}</span></div><div class="rail">${l.map(p => pcHTML(p.item)).join('')}</div>${i === 0 && kindOK({ type: 'tv' }) ? svcShell() : ''}`).join('')}
     ${trl.length ? `<div class="section-h"><h2>Trending this week</h2></div><div class="rail">${trl.slice(0, 15).map(i => pcHTML(i)).join('')}</div>` : ''}
     <p class="attr">Titles, trailers and recommendations from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
+  fillServices(tk);
   $('#a2x')?.addEventListener('click', () => { S.a2hs = true; save(); $('.a2hs').remove(); });
   const act = $('#hact');
   const drawAct = () => {
@@ -572,6 +614,24 @@ async function viewHome(soft) {
     fillScores($('#hsc'), d, d.vote_average);
     playIn($('.hero .tv'), trailerKey(d));
   } catch (e) {}
+}
+function svcShell() {
+  return `<div id="svc">${SERVICES.map(x => `<section data-svc="${x.key}"><div class="section-h svc-h"><h2><span class="svl"></span>New on ${esc(x.name)}</h2><span>Newest shows first</span></div>${skelRail(4)}</section>`).join('')}</div>`;
+}
+async function fillServices(tk) {
+  if (!$('#svc')) return;
+  const logos = svcLogos();
+  await Promise.all(SERVICES.map(async x => {
+    const list = await newOnService(x).catch(() => []);
+    const sec = $(`[data-svc="${x.key}"]`);
+    if (tk !== homeToken || !sec) return;
+    if (!list.length) { sec.remove(); return; }
+    const nNew = list.filter(i => i.tag === 'New').length;
+    $('.rail', sec).outerHTML = `<div class="rail">${list.map(i => pcHTML(i.item, undefined, i.tag)).join('')}</div>`;
+    $('.section-h > span', sec).textContent = [nNew && `${nNew} new series`, list.length - nNew && `${list.length - nNew} new season${list.length - nNew > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+    const L = await logos, lp = x.ids.map(id => L[id]).find(Boolean);
+    if (lp && sec.isConnected) $('.svl', sec).innerHTML = `<img src="${img(lp, 'w92')}" alt="">`;
+  }));
 }
 function errorHTML() {
   return `<div class="empty"><h2>Can’t reach TMDB</h2><p>Check your internet connection, or your TMDB key in Settings.</p><button class="btn" onclick="location.reload()">Try again</button></div>`;
